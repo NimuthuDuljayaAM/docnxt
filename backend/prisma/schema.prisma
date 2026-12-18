@@ -1,0 +1,176 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  PATIENT
+  DOCTOR
+  ADMIN
+}
+
+enum SessionStatus {
+  OPEN
+  CANCELLED
+  COMPLETED
+}
+
+enum AppointmentStatus {
+  PENDING
+  BOOKED
+  COMPLETED
+  CANCELLED
+  NO_SHOW
+  EXPIRED
+}
+
+enum NotificationType {
+  BOOKING_CONFIRMED
+  BOOKING_CANCELLED
+  SESSION_CANCELLED
+  REMINDER
+  NOW_SERVING
+}
+
+model User {
+  id           Int      @id @default(autoincrement())
+  name         String
+  email        String   @unique
+  passwordHash String
+  phone        String?
+  role         Role
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+
+  patient       Patient?
+  doctor        Doctor?
+  notifications Notification[]
+  auditLogs     AuditLog[]
+
+  @@map("users")
+}
+
+model Patient {
+  id          Int       @id @default(autoincrement())
+  userId      Int       @unique
+  dateOfBirth DateTime? @db.Date
+
+  user         User          @relation(fields: [userId], references: [id])
+  appointments Appointment[]
+
+  @@map("patients")
+}
+
+model Specialty {
+  id   Int    @id @default(autoincrement())
+  name String @unique
+
+  doctors Doctor[]
+
+  @@map("specialties")
+}
+
+model Doctor {
+  id              Int     @id @default(autoincrement())
+  userId          Int     @unique
+  specialtyId     Int
+  qualifications  String?
+  consultationFee Decimal @db.Decimal(10, 2)
+  specialNote     String?
+  isActive        Boolean @default(true)
+
+  user         User          @relation(fields: [userId], references: [id])
+  specialty    Specialty     @relation(fields: [specialtyId], references: [id])
+  sessions     Session[]
+  blockedDates BlockedDate[]
+
+  @@map("doctors")
+}
+
+model Session {
+  id                Int           @id @default(autoincrement())
+  doctorId          Int
+  startsAt          DateTime
+  endsAt            DateTime
+  maxPatients       Int
+  minutesPerPatient Int
+  status            SessionStatus @default(OPEN)
+  createdAt         DateTime      @default(now())
+
+  doctor       Doctor        @relation(fields: [doctorId], references: [id])
+  appointments Appointment[]
+
+  @@unique([doctorId, startsAt])
+  @@map("sessions")
+}
+
+model BlockedDate {
+  id          Int      @id @default(autoincrement())
+  doctorId    Int
+  blockedDate DateTime @db.Date
+  reason      String?
+
+  doctor Doctor @relation(fields: [doctorId], references: [id])
+
+  @@unique([doctorId, blockedDate])
+  @@map("blocked_dates")
+}
+
+model Appointment {
+  id                Int               @id @default(autoincrement())
+  sessionId         Int
+  bookedByPatientId Int
+  queueNumber       Int
+  patientName       String
+  phone             String
+  email             String?
+  address           String?
+  ongoingUpdates    Boolean           @default(false)
+  noShowRefund      Boolean           @default(false)
+  reason            String?
+  status            AppointmentStatus @default(PENDING)
+  holdExpiresAt     DateTime?
+  createdAt         DateTime          @default(now())
+
+  session       Session        @relation(fields: [sessionId], references: [id])
+  bookedBy      Patient        @relation(fields: [bookedByPatientId], references: [id])
+  notifications Notification[]
+
+  @@index([sessionId])
+  @@index([bookedByPatientId])
+  @@index([status, holdExpiresAt])
+  @@map("appointments")
+}
+
+model Notification {
+  id            Int              @id @default(autoincrement())
+  userId        Int
+  appointmentId Int?
+  type          NotificationType
+  isRead        Boolean          @default(false)
+  sentAt        DateTime         @default(now())
+
+  user        User         @relation(fields: [userId], references: [id])
+  appointment Appointment? @relation(fields: [appointmentId], references: [id])
+
+  @@index([userId])
+  @@map("notifications")
+}
+
+model AuditLog {
+  id        Int      @id @default(autoincrement())
+  userId    Int?
+  action    String
+  entity    String
+  entityId  Int?
+  createdAt DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id])
+
+  @@index([entity, entityId])
+  @@map("audit_logs")
+}
