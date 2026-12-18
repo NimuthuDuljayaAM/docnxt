@@ -2,6 +2,7 @@ import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
+import { prisma } from './lib/prisma.js';
 
 const app = express();
 
@@ -11,6 +12,16 @@ app.use(express.json());
 
 app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', service: 'docnxt-api' });
+});
+
+app.get('/api/health/db', async (req, res) => {
+  try {
+    const users = await prisma.user.count();
+    res.json({ status: 'ok', database: 'connected', users });
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ status: 'error', database: 'unreachable' });
+  }
 });
 
 const PORT = process.env.PORT || 5000;
