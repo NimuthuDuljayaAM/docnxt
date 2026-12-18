@@ -1,16 +1,19 @@
 import 'dotenv/config';
 import express from 'express';
+import type { Request, Response, NextFunction } from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import { prisma } from './lib/prisma.js';
 import authRouter from './routes/auth.routes.js';
+import catalogRouter from './routes/catalog.routes.js';
+import adminRouter from './routes/admin.routes.js';
+import { requireAuth, requireRole } from './middleware/auth.js';
 
 const app = express();
 
 app.use(helmet());
 app.use(cors());
 app.use(express.json());
-app.use('/api/auth', authRouter);
 
 app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', service: 'docnxt-api' });
@@ -24,6 +27,16 @@ app.get('/api/health/db', async (req, res) => {
     console.error(error);
     res.status(500).json({ status: 'error', database: 'unreachable' });
   }
+});
+
+app.use('/api/auth', authRouter);
+app.use('/api', catalogRouter);
+app.use('/api/admin', requireAuth, requireRole('ADMIN'), adminRouter);
+
+// Catches any unexpected error so the server never leaks details
+app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
+  console.error(err);
+  res.status(500).json({ error: 'Something went wrong' });
 });
 
 const PORT = process.env.PORT || 5000;
