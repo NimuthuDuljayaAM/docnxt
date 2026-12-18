@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma.js';
+import { activeAppointmentFilter } from '../lib/appointments.js';
 
 const router = Router();
 
@@ -111,6 +112,50 @@ router.get('/doctors/:id', async (req, res) => {
   }
 
   res.json({ doctor: toDto(doctor) });
+});
+
+router.get('/doctors/:id/sessions', async (req, res) => {
+  const id = idSchema.safeParse(req.params.id);
+  if (!id.success) {
+    res.status(400).json({ error: 'Invalid doctor id' });
+    return;
+  }
+
+  const doctor = await prisma.doctor.findFirst({
+    where: { id: id.data, isActive: true, user: { isActive: true } },
+    select: { id: true },
+  });
+  if (!doctor) {
+    res.status(404).json({ error: 'Doctor not found' });
+    return;
+  }
+
+  const now = new Date();
+  const sessions = await prisma.session.findMany({
+    where: { doctorId: doctor.id, status: 'OPEN', startsAt: { gt: now } },
+    orderBy: { startsAt: 'asc' },
+    take: 30,
+    select: {
+      id: true,
+      startsAt: true,
+      endsAt: true,
+      maxPatients: true,
+      minutesPerPatient: true,
+      _count: { select: { appointments: { where: activeAppointmentFilter(now) } } },
+    },
+  });
+
+  res.json({
+    sessions: sessions.map((s) => ({
+      id: s.id,
+      startsAt: s.startsAt,
+      endsAt: s.endsAt,
+      maxPatients: s.maxPatients,
+      minutesPerPatient: s.minutesPerPatient,
+      activeAppointments: s._count.appointments,
+      placesAvailable: Math.max(0, s.maxPatients - s._count.appointments),
+    })),
+  });
 });
 
 export default router;

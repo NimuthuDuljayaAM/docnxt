@@ -8,6 +8,7 @@ import authRouter from './routes/auth.routes.js';
 import catalogRouter from './routes/catalog.routes.js';
 import adminRouter from './routes/admin.routes.js';
 import { requireAuth, requireRole } from './middleware/auth.js';
+import doctorRouter from './routes/doctor.routes.js';
 
 const app = express();
 
@@ -32,6 +33,7 @@ app.get('/api/health/db', async (req, res) => {
 app.use('/api/auth', authRouter);
 app.use('/api', catalogRouter);
 app.use('/api/admin', requireAuth, requireRole('ADMIN'), adminRouter);
+app.use('/api/doctor', requireAuth, requireRole('DOCTOR'), doctorRouter);
 
 // Catches any unexpected error so the server never leaks details
 app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
