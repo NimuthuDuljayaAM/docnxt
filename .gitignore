@@ -157,3 +157,6 @@ vite.config.ts.timestamp-*
 .nx/migrate-runs
 
 /generated/prisma
+
+postman/
+.postman/
