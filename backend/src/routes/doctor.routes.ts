@@ -1,7 +1,12 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma.js';
-import { activeAppointmentFilter } from '../lib/appointments.js';
+import {
+  activeAppointmentFilter,
+  estimatedArrival,
+  getNowServing,
+  DOCTOR_EARLY_MINUTES,
+} from '../lib/appointments.js';
 
 const router = Router();
 
@@ -158,6 +163,129 @@ router.patch('/sessions/:id/cancel', async (req, res) => {
   });
 
   res.json({ status: 'cancelled', cancelledAppointments });
+});
+
+// ---------- Live queue for one session ----------
+router.get('/sessions/:id/queue', async (req, res) => {
+  const doctorId = res.locals.doctorId as number;
+
+  const id = idSchema.safeParse(req.params.id);
+  if (!id.success) {
+    res.status(400).json({ error: 'Invalid session id' });
+    return;
+  }
+
+  const session = await prisma.session.findFirst({
+    where: { id: id.data, doctorId },
+    select: {
+      id: true,
+      startsAt: true,
+      endsAt: true,
+      maxPatients: true,
+      minutesPerPatient: true,
+      status: true,
+    },
+  });
+  if (!session) {
+    res.status(404).json({ error: 'Session not found' });
+    return;
+  }
+
+  const now = new Date();
+
+  const [appointments, activeAppointments] = await Promise.all([
+    prisma.appointment.findMany({
+      where: { sessionId: session.id, status: { in: ['BOOKED', 'COMPLETED', 'NO_SHOW'] } },
+      orderBy: { queueNumber: 'asc' },
+      select: {
+        id: true,
+        queueNumber: true,
+        patientName: true,
+        phone: true,
+        reason: true,
+        status: true,
+      },
+    }),
+    prisma.appointment.count({
+      where: { sessionId: session.id, ...activeAppointmentFilter(now) },
+    }),
+  ]);
+
+  const live =
+    session.status === 'OPEN' &&
+    session.startsAt.getTime() <= now.getTime() + DOCTOR_EARLY_MINUTES * 60_000;
+  const nowServing = live ? (appointments.find((a) => a.status === 'BOOKED')?.queueNumber ?? null) : null;
+
+  res.json({
+    session: {
+      ...session,
+      activeAppointments,
+      placesAvailable: Math.max(0, session.maxPatients - activeAppointments),
+    },
+    live,
+    nowServing,
+    queue: appointments.map((a) => ({
+      ...a,
+      estimatedArrivalAt: estimatedArrival(session.startsAt, a.queueNumber, session.minutesPerPatient),
+    })),
+  });
+});
+
+// ---------- Mark a patient as done or no-show ----------
+const statusSchema = z.object({ status: z.enum(['COMPLETED', 'NO_SHOW']) });
+
+router.patch('/appointments/:id/status', async (req, res) => {
+  const doctorId = res.locals.doctorId as number;
+
+  const id = idSchema.safeParse(req.params.id);
+  if (!id.success) {
+    res.status(400).json({ error: 'Invalid appointment id' });
+    return;
+  }
+
+  const parsed = statusSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Status must be COMPLETED or NO_SHOW' });
+    return;
+  }
+
+  // Ownership check: the appointment must belong to one of this doctor's sessions
+  const appointment = await prisma.appointment.findFirst({
+    where: { id: id.data, session: { doctorId } },
+    select: { sessionId: true, status: true, session: { select: { status: true, startsAt: true } } },
+  });
+  if (!appointment) {
+    res.status(404).json({ error: 'Appointment not found' });
+    return;
+  }
+  if (appointment.status !== 'BOOKED') {
+    res.status(409).json({ error: 'Only confirmed bookings can be updated' });
+    return;
+  }
+  if (appointment.session.status !== 'OPEN') {
+    res.status(409).json({ error: 'This session is not open' });
+    return;
+  }
+
+  const opensAt = new Date(appointment.session.startsAt.getTime() - DOCTOR_EARLY_MINUTES * 60_000);
+  if (new Date() < opensAt) {
+    res.status(409).json({
+      error: `The queue opens ${DOCTOR_EARLY_MINUTES} minutes before the session starts`,
+    });
+    return;
+  }
+
+  const result = await prisma.appointment.updateMany({
+    where: { id: id.data, status: 'BOOKED' },
+    data: { status: parsed.data.status },
+  });
+  if (result.count === 0) {
+    res.status(409).json({ error: 'Only confirmed bookings can be updated' });
+    return;
+  }
+
+  const nowServing = await getNowServing(appointment.sessionId);
+  res.json({ status: parsed.data.status, nowServing });
 });
 
 export default router;

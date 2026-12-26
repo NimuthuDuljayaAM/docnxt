@@ -8,7 +8,9 @@ import authRouter from './routes/auth.routes.js';
 import catalogRouter from './routes/catalog.routes.js';
 import adminRouter from './routes/admin.routes.js';
 import { requireAuth, requireRole } from './middleware/auth.js';
+import appointmentRouter from './routes/appointment.routes.js';
 import doctorRouter from './routes/doctor.routes.js';
+import { expireOldHolds } from './lib/appointments.js';
 
 const app = express();
 
@@ -34,12 +36,17 @@ app.use('/api/auth', authRouter);
 app.use('/api', catalogRouter);
 app.use('/api/admin', requireAuth, requireRole('ADMIN'), adminRouter);
 app.use('/api/doctor', requireAuth, requireRole('DOCTOR'), doctorRouter);
+app.use('/api/appointments', requireAuth, requireRole('PATIENT'), appointmentRouter);
 
 // Catches any unexpected error so the server never leaks details
 app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
   console.error(err);
   res.status(500).json({ error: 'Something went wrong' });
 });
+
+setInterval(() => {
+  expireOldHolds().catch((error) => console.error('Could not expire holds', error));
+}, 60_000);
 
 const PORT = process.env.PORT || 5000;
 app.listen(PORT, () => {

@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma.js';
-import { activeAppointmentFilter } from '../lib/appointments.js';
+import { activeAppointmentFilter, getNowServing, DOCTOR_EARLY_MINUTES } from '../lib/appointments.js';
 
 const router = Router();
 
@@ -156,6 +156,30 @@ router.get('/doctors/:id/sessions', async (req, res) => {
       placesAvailable: Math.max(0, s.maxPatients - s._count.appointments),
     })),
   });
+});
+
+router.get('/sessions/:id/now-serving', async (req, res) => {
+  const id = idSchema.safeParse(req.params.id);
+  if (!id.success) {
+    res.status(400).json({ error: 'Invalid session id' });
+    return;
+  }
+
+  const session = await prisma.session.findUnique({
+    where: { id: id.data },
+    select: { id: true, status: true, startsAt: true },
+  });
+  if (!session) {
+    res.status(404).json({ error: 'Session not found' });
+    return;
+  }
+
+  const live =
+    session.status === 'OPEN' &&
+    session.startsAt.getTime() <= Date.now() + DOCTOR_EARLY_MINUTES * 60_000;
+  const nowServing = live ? await getNowServing(session.id) : null;
+
+  res.json({ sessionId: session.id, status: session.status, live, nowServing });
 });
 
 export default router;
